@@ -1,0 +1,80 @@
+# Base experiment config for the latency-calibration Pareto study.
+# See README.md for the full research plan this maps to.
+
+data:
+  raw_dir: data/raw
+  processed_dir: data/processed
+  window: 100          # LOB snapshots per input sequence
+  n_features: 40        # 10 levels x (bid/ask price+volume)
+  horizon_k: 10          # prediction horizon, one of {10, 20, 30, 50, 100}
+  train_days: 7          # first 7 of 10 days
+  test_days: 3            # last 3 of 10 days
+  normalization: zscore
+  val_frac: 0.15   # held out from the tail of each stock's train segment (2026-08-14),
+                   # used only to fit temperature scaling without leaking the test set
+
+model:
+  name: deeplob
+  size: base              # tiny | small | base (secondary capacity-sweep axis)
+  conv_filters: 32
+  lstm_hidden: 64
+  n_classes: 3             # down / stationary / up
+  dropout_p: 0.2
+  dropout_after: [conv, fc]  # dropout after conv blocks and before LSTM/FC, kept active at inference
+
+train:
+  batch_size: 64  # reverted from 256 (2026-08-13 T4 speed experiment) to isolate
+                   # the class-weighting test from the LR/batch-size confound
+  epochs: 100
+  lr: 0.0001
+  optimizer: adam
+  loss: categorical_cross_entropy
+  class_weighted_loss: true  # counter class imbalance (~64% stationary) for macro-F1
+  # lr_schedule tested and REJECTED (2026-08-13): ReduceLROnPlateau(patience=4)
+  # made results worse (0.7118 vs 0.7242 without it) — decayed LR prematurely on
+  # normal per-epoch noise. Left disabled; scripts still support it via this flag.
+  lr_schedule: false
+  lr_schedule_factor: 0.5
+  lr_schedule_patience: 4
+  lr_schedule_min_lr: 0.000001
+  early_stopping_patience: 10
+  seed: 0
+
+mc_dropout:
+  # S=0 entry means the deterministic single-pass (dropout off) baseline
+  sample_sweep: [0, 1, 2, 3, 5, 8, 12, 16, 24, 32]
+
+temperature_scaling:
+  enabled: true
+  lr: 0.01
+  max_iter: 50
+
+ensemble:
+  enabled: false   # stretch baseline; flip on when time allows
+  n_members: 3
+
+calibration:
+  ece_bins: 15
+
+latency:
+  platform: runpod        # dedicated GPU only — see README §6
+  warmup_passes: 100
+  timed_passes: 1000
+  batch_size: 1
+  report: [median, p95, p99]
+
+capacity_sweep:
+  enabled: false   # secondary axis, only if time allows
+  sizes: [tiny, small, base]
+  fixed_mc_samples: 8
+
+analysis:
+  bootstrap_n: 1000
+  bootstrap_ci: 0.95
+  elbow_curve: "a + b/S"   # saturating fit per README §7
+
+output:
+  results_dir: results
+  figures_dir: results/figures
+  metrics_dir: results/metrics
+  logs_dir: results/logs
